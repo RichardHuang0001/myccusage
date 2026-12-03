@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>myccusage Dashboard - 多 Agent 会话用量与等效计费</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- 引入轻量 Chart.js (若离线则自动回退为原生自适应渲染) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body class="dark-theme">
+  <div id="app">
+    <!-- 顶部导航栏 -->
+    <header class="navbar">
+      <div class="nav-left">
+        <div class="logo">
+          <span class="logo-icon">⚡</span>
+          <span class="logo-text">myccusage</span>
+          <span class="badge badge-subtle">Dashboard</span>
+        </div>
+        <div class="live-status" id="liveStatus">
+          <span class="pulse-dot"></span>
+          <span class="status-label">本地引擎就绪</span>
+        </div>
+      </div>
+
+      <div class="nav-center">
+        <!-- Agent 药丸选择器 -->
+        <div class="segmented-control" id="agentSelector">
+          <button class="segment-btn segment-all active" type="button" data-agent="all" aria-pressed="true">🌟 全景对比</button>
+          <button class="segment-btn segment-agent" type="button" data-agent="agy" aria-label="Google Antigravity" aria-pressed="false"><img src="agent-agy.png" alt="" width="24" height="24" /></button>
+          <button class="segment-btn segment-agent" type="button" data-agent="claude" aria-label="Claude Code" aria-pressed="false"><img src="agent-claude.png" alt="" width="24" height="24" /></button>
+          <button class="segment-btn segment-agent" type="button" data-agent="hermes" aria-label="Hermes Agent" aria-pressed="false"><img src="agent-hermes.png" alt="" width="24" height="24" /></button>
+          <button class="segment-btn segment-agent" type="button" data-agent="codex" aria-label="OpenAI Codex" aria-pressed="false"><img src="agent-codex.png" alt="" width="24" height="24" /></button>
+          <button class="segment-btn segment-agent" type="button" data-agent="grok" aria-label="Grok" aria-pressed="false"><img src="agent-grok.png" alt="" width="24" height="24" /></button>
+          <button class="segment-btn segment-agent" type="button" data-agent="pi" aria-label="Pi Agent" aria-pressed="false"><img src="agent-pi.png" alt="" width="24" height="24" /></button>
+          <button class="segment-btn segment-agent" type="button" data-agent="opencode" aria-label="OpenCode" aria-pressed="false"><img src="agent-opencode.png" alt="" width="24" height="24" /></button>
+          <button class="segment-btn segment-agent" type="button" data-agent="workbuddy" aria-label="WorkBuddy" aria-pressed="false"><img src="agent-workbuddy.png" alt="" width="24" height="24" /></button>
+          <button class="segment-btn segment-agent" type="button" data-agent="dsh" aria-label="DeepSeek Harness" aria-pressed="false"><img src="agent-dsh.png" alt="" width="24" height="24" /></button>
+          <button class="segment-btn segment-agent" type="button" data-agent="doubao" aria-label="豆包工作" aria-pressed="false"><img src="agent-doubao.png" alt="" width="24" height="24" /></button>
+        </div>
+      </div>
+
+      <div class="nav-right">
+        <div class="sync-nav-wrapper">
+          <div class="sync-nav-group">
+            <button class="btn" id="btnSync" title="多端 Git 私有同步 (点击立即同步增量)">
+              <span class="btn-text" id="syncBtnText">同步</span>
+            </button>
+            <button class="btn btn-sync-settings" id="btnSyncSettings" title="管理多端同步设置与已连接设备" type="button">
+              ⚙️
+            </button>
+            <button class="btn btn-sync-settings" id="btnDoubaoSettings" title="豆包工作本地采集设置" type="button">
+              📡
+            </button>
+          </div>
+
+          <!-- 多端同步流程进度与报错反馈气泡 (Sync Progress Bubble) -->
+          <div class="sync-popover" id="syncPopover" style="display: none;">
+            <div class="sync-popover-arrow"></div>
+            <div class="sync-popover-header">
+              <div class="sync-popover-title-row">
+                <span class="sync-popover-dot" id="syncPopoverDot"></span>
+                <span class="sync-popover-title" id="syncPopoverTitle">多端同步进度</span>
+              </div>
+              <button class="sync-popover-close" id="btnCloseSyncPopover" type="button" title="关闭气泡">✕</button>
+            </div>
+
+            <div class="sync-step-list">
+              <div class="sync-step-item" id="syncStep_pull" data-step="pull">
+                <span class="step-icon" id="syncStepIcon_pull">⚪</span>
+                <div class="step-content">
+                  <div class="step-title">1. 拉取远端异机账本</div>
+                  <div class="step-detail" id="syncStepDetail_pull">等待中...</div>
+                </div>
+                <span class="step-badge" id="syncStepBadge_pull">等待</span>
+              </div>
+
+              <div class="sync-step-item" id="syncStep_export" data-step="export">
+                <span class="step-icon" id="syncStepIcon_export">⚪</span>
+                <div class="step-content">
+                  <div class="step-title">2. 聚合本机用量快照</div>
+                  <div class="step-detail" id="syncStepDetail_export">增量吸收保护</div>
+                </div>
+                <span class="step-badge" id="syncStepBadge_export">等待</span>
+              </div>
+
+              <div class="sync-step-item" id="syncStep_commit" data-step="commit">
+                <span class="step-icon" id="syncStepIcon_commit">⚪</span>
+                <div class="step-content">
+                  <div class="step-title">3. 本地 Git 分片提交</div>
+                  <div class="step-detail" id="syncStepDetail_commit">原子化存储</div>
+                </div>
+                <span class="step-badge" id="syncStepBadge_commit">等待</span>
+              </div>
+
+              <div class="sync-step-item" id="syncStep_push" data-step="push">
+                <span class="step-icon" id="syncStepIcon_push">⚪</span>
+                <div class="step-content">
+                  <div class="step-title">4. 推送至 GitHub 仓库</div>
+                  <div class="step-detail" id="syncStepDetail_push">安全增量上云</div>
+                </div>
+                <span class="step-badge" id="syncStepBadge_push">等待</span>
+              </div>
+
+              <div class="sync-step-item" id="syncStep_merge" data-step="merge">
+                <span class="step-icon" id="syncStepIcon_merge">⚪</span>
+                <div class="step-content">
+                  <div class="step-title">5. 跨端度量融合就绪</div>
+                  <div class="step-detail" id="syncStepDetail_merge">内存就绪</div>
+                </div>
+                <span class="step-badge" id="syncStepBadge_merge">等待</span>
+              </div>
+            </div>
+
+            <!-- 异常与报错详情卡片 -->
+            <div class="sync-popover-error" id="syncPopoverError" style="display: none;">
+              <div class="error-title">⚠️ 同步异常告警</div>
+              <div class="error-msg" id="syncPopoverErrorMsg"></div>
+            </div>
+          </div>
+        </div>
+        <button class="btn" id="btnRefresh" title="清除今日缓存并刷新数据">
+          <span class="btn-text">刷新</span>
+        </button>
+        <button class="btn btn-icon" id="btnThemeToggle" title="切换深色/浅色主题">
+          <span class="icon" id="themeIcon">🌙</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 主体容器 -->
+    <main class="main-container">
+      <!-- 视图与排序控制工具条 -->
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="tab-group" id="modeSelector">
+            <button class="tab-btn active" data-mode="daily">
+              <span class="tab-icon">📅</span> 每日会话账本 (Daily)
+            </button>
+            <button class="tab-btn" data-mode="session">
+              <span class="tab-icon">🗂️</span> 项目会话详情 (Session)
+            </button>
+            <button class="tab-btn" data-mode="models">
+              <span class="tab-icon">🤖</span> 模型维度 (Models)
+            </button>
+            <button class="tab-btn" data-mode="insights" id="tabInsights" style="display: none;">
+              <span class="tab-icon">⚡</span> 深度分析 (Insights)
+            </button>
+          </div>
+          <!-- 计价模型下拉选择器 (支持管理模型、智能导入与记忆选择) -->
+          <div class="pricing-dropdown-container" id="pricingDropdownContainer">
+            <button class="pricing-selector-trigger" id="pricingTrigger" type="button" title="点击切换等效计价模型">
+              <span class="pricing-trigger-icon">🏷️</span>
+              <span class="pricing-selected-name" id="selectedPricingName">DeepSeek-V4.1-Flash (高峰期)</span>
+              <span class="dropdown-chevron">▾</span>
+            </button>
+            <div class="pricing-dropdown-menu" id="pricingMenu">
+              <div class="pricing-menu-topbar">
+                <span class="pricing-menu-title">计费模型</span>
+                <button class="btn-manage-models" id="btnOpenModelManager" type="button" title="管理/导入计费模型">
+                  <span class="icon-gear">⚙️</span>
+                  <span>管理模型</span>
+                </button>
+              </div>
+              <div class="pricing-options-list" id="pricingOptionsList">
+                <!-- 由 JavaScript 动态渲染模型列表及悬浮说明 -->
+              </div>
+              <!-- 右侧展开计价价格悬浮卡片 (脱离滚动区域，彻底避免 overflow-y 导致的横向截断) -->
+              <div class="pricing-floating-popover" id="pricingFloatingPopover"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar-right">
+          <div class="sort-group" id="sortGroup">
+            <span class="sort-label">排序方式:</span>
+            <button class="sort-btn active" id="btnSortTime" data-sort="time">时间倒序 (最新在顶)</button>
+            <button class="sort-btn" id="btnSortTokens" data-sort="tokens">Token 降序排行</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 模型维度视图 (Models)
+           独立布局：不再复用 Token 统计的 KPI 卡片与趋势/环形图，只聚焦
+           「选定时间范围内各实际模型的消耗量 / 占比 / 计价 / 调用次数」。 -->
+      <section class="models-section" id="modelsSection" style="display: none;">
+        <!-- 控制条：时间范围 · 计价方式 · 占比口径 · 费率表 · 过滤 -->
+        <div class="models-toolbar">
+          <div class="models-control">
+            <span class="models-control-label">时间范围</span>
+            <select id="modelRangeSelect" class="models-select">
+              <option value="today">当天</option>
+              <option value="7d" selected>近 7 天</option>
+              <option value="30d">近 30 天</option>
+              <option value="all">全部历史</option>
+              <option value="custom">自定义…</option>
+            </select>
+          </div>
+          <div class="models-control models-custom-range" id="modelCustomRange" style="display: none;">
+            <input type="date" id="modelStartDate" class="models-date" />
+            <span class="models-range-sep">~</span>
+            <input type="date" id="modelEndDate" class="models-date" />
+          </div>
+          <div class="models-control">
+            <span class="models-control-label">计价方式</span>
+            <select id="modelPricingSelect" class="models-select">
+              <option value="equivalent">等效计价（原始）</option>
+              <option value="unit">按模型单价（费率表）</option>
+            </select>
+          </div>
+          <div class="models-control">
+            <span class="models-control-label">占比口径</span>
+            <select id="modelShareBasisSelect" class="models-select">
+              <option value="tokens">Token 消耗</option>
+              <option value="cost">费用支出</option>
+            </select>
+          </div>
+          <div class="models-control models-control-right">
+            <button class="btn btn-sm" id="btnOpenRateManager" type="button"
+                    title="管理 / 导入模型费率表（供「按模型单价」计价使用）">
+              ⚙️ 费率表
+            </button>
+            <div class="search-box models-search-box">
+              <span class="search-icon">🔍</span>
+              <input type="text" id="modelFilterInput" placeholder="过滤模型名称..." autocomplete="off" />
+            </div>
+          </div>
+        </div>
+
+        <!-- 选定范围的汇总指标 -->
+        <div class="models-summary-bar" id="modelSummaryBar"></div>
+
+        <!-- Top 模型占比堆叠条与图例 -->
+        <div class="models-share-card" id="modelShareChart"></div>
+
+        <!-- 模型明细表 -->
+        <div class="session-table-wrap" id="modelTableWrap"></div>
+      </section>
+
+      <!-- Agent 深度分析视图 (Insights)
+           仅对提供 get_insights() 的 Agent 开放（当前为 DeepSeek Harness）。
+           独立布局：复用既有 .kpi-card / .data-table / 玻璃拟态变量，不引入新配色体系。 -->
+      <section class="insights-section" id="insightsSection" style="display: none;">
+        <div class="insights-headbar" id="insightsHeadbar"></div>
+        <div class="kpi-grid insights-kpi-grid" id="insightsKpiGrid"></div>
+        <div class="insights-columns">
+          <div class="insights-panel" id="insightsToolPanel"></div>
+          <div class="insights-panel" id="insightsSessionPanel"></div>
+        </div>
+        <div class="insights-panel" id="insightsGapsPanel"></div>
+      </section>
+
+      <!-- 豆包工作口径说明横幅（仅豆包单 Agent 账本视图显示） -->
+      <div class="caliber-note" id="agentCaliberNote" style="display: none;">
+        ℹ️ <strong>豆包工作口径</strong>：Token 为上下文窗口占用（输入侧参考量，含系统提示/技能/工具），非计费 prompt_tokens；输出与缓存命中本地不可得（记 0 非真实为 0）。费用为等效折算，非真实账单。仅统计采集开启期间固化的轮次。
+      </div>
+
+      <!-- KPI 核心指标卡片 (8 卡 4x2 黄金排版) -->
+      <section class="kpi-grid" id="kpiSection">
+        <!-- 1. 全周期 Token -->
+        <div class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-title">总 Token 消耗</span>
+            <span class="kpi-badge badge-blue">全周期</span>
+          </div>
+          <div class="kpi-value" id="valTotalTokens">--</div>
+          <div class="kpi-sub" id="subTotalTokens">Input: -- | Cache: -- | Output: --</div>
+        </div>
+
+        <!-- 2. 等效费用 -->
+        <div class="kpi-card highlight-card">
+          <div class="kpi-header">
+            <span class="kpi-title">DeepSeek-V4.1 等效费用</span>
+            <span class="kpi-badge badge-green">高峰期折算</span>
+          </div>
+          <div class="kpi-value cny-color" id="valTotalCost">--</div>
+          <div class="kpi-sub" id="valTotalCostUsd">约 $-- USD</div>
+        </div>
+
+        <!-- 3. Cache 命中率 -->
+        <div class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-title">KV Cache 命中率</span>
+            <span class="kpi-badge badge-purple">Prompt 节省</span>
+          </div>
+          <div class="kpi-value" id="valCacheHitRate">--%</div>
+          <div class="kpi-progress">
+            <div class="kpi-progress-bar" id="barCacheHit" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- 4. 活跃周期 -->
+        <div class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-title">活跃周期</span>
+            <span class="kpi-badge badge-orange" id="badgeActivePeriod">统计</span>
+          </div>
+          <div class="kpi-value" id="valActiveDays">--</div>
+          <div class="kpi-sub" id="subActiveDays">日均用量: --</div>
+        </div>
+
+        <!-- 5. 今日消耗 (新增) -->
+        <div class="kpi-card highlight-today-card">
+          <div class="kpi-header">
+            <span class="kpi-title" id="titleTodayUsage">今日消耗</span>
+            <span class="kpi-badge badge-green" id="badgeToday">今日实时</span>
+          </div>
+          <div class="kpi-value kpi-value-row">
+            <span id="valTodayTokens">--</span>
+            <span class="kpi-inline-cost cny-color" id="valTodayCost">--</span>
+          </div>
+          <div class="kpi-sub" id="subTodayDetail">Prompt 缓存率: --%</div>
+        </div>
+
+        <!-- 6. 过去 7 天消耗 -->
+        <div class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-title">过去 7 天消耗</span>
+            <span class="kpi-badge badge-blue">近 7 日</span>
+          </div>
+          <div class="kpi-value kpi-value-row">
+            <span id="val7DaysTokens">--</span>
+            <span class="kpi-inline-cost cny-color" id="val7DaysCost">--</span>
+          </div>
+          <div class="kpi-sub" id="sub7DaysDetail">日均约 <span id="val7DaysAvgTokens">--</span> · <span id="val7DaysAvgCost" class="cny-color">--</span>/天</div>
+        </div>
+
+        <!-- 7. 过去 14 天消耗 -->
+        <div class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-title">过去 14 天消耗</span>
+            <span class="kpi-badge badge-purple">近 14 日</span>
+          </div>
+          <div class="kpi-value kpi-value-row">
+            <span id="val14DaysTokens">--</span>
+            <span class="kpi-inline-cost cny-color" id="val14DaysCost">--</span>
+          </div>
+          <div class="kpi-sub" id="sub14DaysDetail">日均约 <span id="val14DaysAvgTokens">--</span> · <span id="val14DaysAvgCost" class="cny-color">--</span>/天</div>
+        </div>
+
+        <!-- 8. 记录笔数 / 会话数 -->
+        <div class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-title">记录笔数</span>
+            <span class="kpi-badge badge-cyan" id="badgeRecordsType">会话</span>
+          </div>
+          <div class="kpi-value" id="valRecordsCount">--</div>
+          <div class="kpi-sub" id="subRecordsDetail">原生标题已自动映射</div>
+        </div>
+      </section>
+
+      <!-- 可视化图表区 -->
+      <section class="charts-grid" id="chartsSection">
+        <div class="chart-card chart-card-trend">
+          <div class="chart-card-header">
+            <div class="chart-title">
+              <span class="chart-icon">📈</span>
+              <span id="trendChartTitle">每日 Token 消耗趋势与费用走向</span>
+            </div>
+            <div class="chart-legend" id="trendChartLegend">
+              <span class="legend-dot dot-output"></span><span>Output (¥8/M)</span>
+              <span class="legend-dot dot-input"></span><span>Input 未命中 (¥2/M)</span>
+              <span class="legend-dot dot-cache"></span><span>Cache 命中 (¥0.04/M)</span>
+            </div>
+          </div>
+          <div class="chart-body trend-chart-body">
+            <!-- 固定左侧 Token Y 轴刻度 -->
+            <div class="trend-y-axis trend-y-axis-left" id="trendYAxisLeft"></div>
+
+            <!-- 小组件内部的横移主视口 -->
+            <div class="trend-scroll-viewport" id="trendScrollViewport">
+              <div class="trend-scroll-canvas-wrap" id="trendScrollCanvasWrap">
+                <canvas id="trendChartCanvas"></canvas>
+              </div>
+              <div id="trendChartFallback" class="chart-fallback" style="display: none;"></div>
+            </div>
+
+            <!-- 固定右侧等效费用 CNY ¥ Y 轴刻度 -->
+            <div class="trend-y-axis trend-y-axis-right" id="trendYAxisRight"></div>
+          </div>
+
+          <!-- 小组件内部的横移控制条 -->
+          <div class="trend-scroll-bar-wrap" id="trendScrollBarWrap" style="display: none;">
+            <div class="trend-scroll-hint">
+              <span class="hint-icon">↔️</span>
+              <span id="trendScrollHintText">默认展示近 30 天 · 可左右横滑查看历史数据</span>
+            </div>
+            <button class="btn-snap-latest" id="btnSnapLatest" type="button" title="一键定位至最近 30 天" style="display: none;">
+              <span>⏩ 回到近 30 天</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="chart-card chart-card-donut" id="tokenDonutCard">
+          <div class="chart-card-header">
+            <div class="chart-title">
+              <span class="chart-icon">🍩</span>
+              <span>Token 构成与命中分析</span>
+            </div>
+          </div>
+          <div class="chart-body donut-body">
+            <div class="donut-canvas-wrap">
+              <canvas id="donutChartCanvas"></canvas>
+              <div id="donutChartFallback" class="chart-fallback" style="display: none;"></div>
+            </div>
+            <div class="donut-stats" id="donutStats">
+              <!-- 动态填入比例 -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 全局多 Agent 对比视图容器 (仅在选择全景对比时呈现) -->
+      <section class="all-agents-section" id="allAgentsSection" style="display: none;">
+        <div class="section-title">
+          <span>🌟 全 AI 编程 Agent 用量与支出分布</span>
+        </div>
+        <div class="agents-overview-grid" id="agentsOverviewGrid">
+          <!-- 动态渲染 8 大 Agent 卡片 -->
+        </div>
+      </section>
+
+      <!-- 全局多 Agent 每日用量竞赛折线图 (仅在全景对比模式呈现) -->
+      <section class="chart-card race-chart-card" id="raceChartSection" style="display: none;">
+        <div class="chart-card-header race-chart-header">
+          <div class="chart-title">
+            <span class="chart-icon">🏁</span>
+            <span id="raceChartTitle">全 Agent 每日用量竞赛走势</span>
+            <span class="race-chart-sub">横轴活跃日期 · 纵轴当日消耗 · 悬停查看排名对比 · 点击图例高亮单线</span>
+          </div>
+          <div class="race-chart-actions">
+            <div class="race-range-selector" id="raceRangeSelector">
+              <button class="race-range-btn" data-range="14">近 14 天</button>
+              <button class="race-range-btn active" data-range="30">近 30 天</button>
+              <button class="race-range-btn" data-range="all">全部历史</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 交互式 Agent 图例：支持点击单独高亮/聚焦某 Agent -->
+        <div class="race-legend-bar" id="raceLegendBar">
+          <!-- 动态渲染各 Agent 徽章与彩色指示点 -->
+        </div>
+
+        <div class="chart-body race-chart-body">
+          <!-- 固定左侧 Token Y 轴刻度 -->
+          <div class="trend-y-axis trend-y-axis-left" id="raceYAxisLeft"></div>
+
+          <!-- 小组件内部的横移主视口 -->
+          <div class="trend-scroll-viewport" id="raceScrollViewport">
+            <div class="trend-scroll-canvas-wrap" id="raceScrollCanvasWrap">
+              <canvas id="raceChartCanvas"></canvas>
+            </div>
+            <div id="raceChartFallback" class="chart-fallback" style="display: none;">暂无时序数据</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 全局多模型走势与份额双模块区 (仅在全景对比模式呈现) -->
+      <section class="charts-grid model-grid-section" id="modelTrendChartSection" style="display: none;">
+        <!-- 左侧：全模型每日用量走势折线图 -->
+        <div class="chart-card race-chart-card model-trend-card">
+          <div class="chart-card-header race-chart-header">
+            <div class="chart-title">
+              <span class="chart-icon">📈</span>
+              <span id="modelTrendTitle">全模型每日用量走势</span>
+              <span class="race-chart-sub">横轴活跃日期 · 纵轴当日消耗 · 点击图例高亮单线</span>
+            </div>
+            <div class="race-chart-actions">
+              <div class="race-range-selector" id="modelTrendRangeSelector">
+                <button class="race-range-btn" data-range="14">近 14 天</button>
+                <button class="race-range-btn active" data-range="30">近 30 天</button>
+                <button class="race-range-btn" data-range="all">全部历史</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 交互式 Model 图例：支持点击单独高亮/聚焦某 Model -->
+          <div class="race-legend-bar" id="modelTrendLegendBar">
+            <!-- 动态渲染各 Model 徽章与彩色指示点 -->
+          </div>
+
+          <div class="chart-body race-chart-body">
+            <!-- 固定左侧 Token Y 轴刻度 -->
+            <div class="trend-y-axis trend-y-axis-left" id="modelTrendYAxisLeft"></div>
+
+            <!-- 小组件内部的横移主视口 -->
+            <div class="trend-scroll-viewport" id="modelTrendScrollViewport">
+              <div class="trend-scroll-canvas-wrap" id="modelTrendScrollCanvasWrap">
+                <canvas id="modelTrendChartCanvas"></canvas>
+              </div>
+              <div id="modelTrendChartFallback" class="chart-fallback" style="display: none;">暂无时序数据</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右侧：全模型份额占比圆环图 (今日 / 7d / 14d / 30d) -->
+        <div class="chart-card chart-card-donut model-share-card">
+          <div class="chart-card-header race-chart-header">
+            <div class="chart-title">
+              <span class="chart-icon">🍩</span>
+              <span id="modelDonutTitle">各模型消耗份额占比</span>
+              <span class="race-chart-sub" id="modelDonutSubtitle">选定时段内各实际模型的用量分布</span>
+            </div>
+            <div class="race-chart-actions">
+              <div class="race-range-selector" id="modelDonutRangeSelector">
+                <button class="race-range-btn" data-range="today">今日</button>
+                <button class="race-range-btn" data-range="7">近 7 天</button>
+                <button class="race-range-btn active" data-range="14">近 14 天</button>
+                <button class="race-range-btn" data-range="30">近 30 天</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="chart-body model-donut-body">
+            <div class="donut-canvas-wrap model-donut-canvas-wrap">
+              <canvas id="modelDonutChartCanvas"></canvas>
+              <div id="modelDonutFallback" class="chart-fallback" style="display: none;">暂无份额数据</div>
+            </div>
+            <div class="donut-stats model-donut-stats" id="modelDonutStats">
+              <!-- 动态填入模型占比列表 -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 搜索与表格展示区 -->
+      <section class="table-section" id="tableSection">
+        <div class="table-header-bar">
+          <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input type="text" id="searchInput" placeholder="实时过滤标题、Session ID、日期..." autocomplete="off" />
+            <button class="clear-search-btn" id="btnClearSearch" style="display: none;">✕</button>
+          </div>
+          <div class="table-actions">
+            <button class="btn btn-sm" id="btnToggleAllAccordion">展开全部</button>
+            <span class="record-counter" id="recordCounter">共 -- 条记录</span>
+          </div>
+        </div>
+
+        <!-- 数据容器 (支持按周、按日折叠) -->
+        <div class="ledger-container" id="ledgerContainer">
+          <!-- 动态注入表格或周/日卡片 -->
+          <div class="loading-state">
+            <div class="spinner"></div>
+            <p>正在拉取并解析本地会话数据...</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 底部状态栏 -->
+    <footer class="footer">
+      <div class="footer-left">
+        <span>myccusage v1.13.0</span>
+        <span class="divider">|</span>
+        <span>本地缓存源: <code>~/.cache/myccusage/</code></span>
+      </div>
+      <div class="footer-right">
+        <span>遵循 Token 守恒 (Total = Input + Cache + Output)</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- 二级弹窗：计费模型管理 -->
+  <div class="modal-backdrop" id="modelManagerModal" style="display: none;">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h3 class="modal-title">⚙️ 计费模型管理</h3>
+          <span class="modal-subtitle">管理预设与导入自定义大模型计费规则</span>
+        </div>
+        <button class="modal-close-btn" id="btnCloseManagerModal" type="button" title="关闭窗口">✕</button>
+      </div>
+      <div class="modal-body modal-split-layout">
+        <!-- 左侧：模型列表与新增按钮 -->
+        <div class="model-manager-sidebar">
+          <div class="sidebar-header">
+            <span>已配置模型</span>
+            <span class="badge badge-subtle" id="modelCountBadge">1 款</span>
+          </div>
+          <div class="model-list-scroll" id="manageModelList">
+            <!-- 动态生成 -->
+          </div>
+          <div class="sidebar-footer">
+            <button class="btn btn-primary btn-block" id="btnOpenAddModelModal" type="button">
+              <span>+ 智能导入 / 新增模型</span>
+            </button>
+            <button class="btn-link-sm" id="btnResetDefaultModels" type="button" style="margin-top:6px; font-size:0.72rem; color:var(--text-muted); width:100%; text-align:center; cursor:pointer;" title="重置并恢复被删除或修改的系统默认模型">
+              🔄 恢复系统预设模型
+            </button>
+          </div>
+        </div>
+        <!-- 右侧：当前选中模型详情与编辑 -->
+        <div class="model-manager-detail" id="manageModelDetail">
+          <div class="detail-header">
+            <div class="detail-title-wrap">
+              <h4 class="detail-model-name" id="detailModelTitle">DeepSeek-V4.1-Flash</h4>
+              <span class="badge badge-blue" id="detailModelBadge">预设</span>
+            </div>
+            <div class="detail-header-actions">
+              <button class="btn btn-sm btn-outline-primary" id="btnApplySelectedModel" type="button">
+                设为当前使用
+              </button>
+            </div>
+          </div>
+          <form class="model-edit-form" id="modelEditForm" onsubmit="return false;">
+            <div class="form-row">
+              <div class="form-group flex-2">
+                <label>模型显示名称 <span class="required">*</span></label>
+                <input type="text" id="editModelName" class="form-control" placeholder="例如: Claude 3.5 Sonnet" required />
+              </div>
+              <div class="form-group flex-1">
+                <label>计价货币 <span class="required">*</span></label>
+                <select id="editModelCurrency" class="form-control">
+                  <option value="CNY">人民币 (CNY ¥)</option>
+                  <option value="USD">美元 (USD $)</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>输入未命中 (/1M) <span class="required">*</span></label>
+                <div class="input-with-unit">
+                  <span class="input-currency-symbol" id="symbolInputRate">¥</span>
+                  <input type="number" step="0.001" min="0" id="editModelInput" class="form-control" placeholder="3.00" required />
+                </div>
+              </div>
+              <div class="form-group">
+                <label>KV 缓存命中 (/1M) <span class="required">*</span></label>
+                <div class="input-with-unit">
+                  <span class="input-currency-symbol" id="symbolCacheRate">¥</span>
+                  <input type="number" step="0.001" min="0" id="editModelCache" class="form-control" placeholder="0.10" required />
+                </div>
+              </div>
+              <div class="form-group">
+                <label>输出+思考 (/1M) <span class="required">*</span></label>
+                <div class="input-with-unit">
+                  <span class="input-currency-symbol" id="symbolOutputRate">¥</span>
+                  <input type="number" step="0.001" min="0" id="editModelOutput" class="form-control" placeholder="9.00" required />
+                </div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>说明与备注</label>
+              <input type="text" id="editModelNote" class="form-control" placeholder="例如: 官方标准价格 (输入 $3/M | 缓存 $0.3/M | 输出 $15/M)" />
+            </div>
+            <div class="model-form-actions">
+              <button class="btn btn-primary" id="btnSaveModelEdit" type="button">保存修改</button>
+              <button class="btn btn-danger-outline" id="btnDeleteModel" type="button">删除此模型</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 三级弹窗：智能导入 / 新增模型 -->
+  <div class="modal-backdrop" id="addModelModal" style="display: none;">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h3 class="modal-title">🤖 智能导入计费模型</h3>
+          <span class="modal-subtitle">复制提示词发给 AI 生成标准格式，或直接粘贴配置文本/JSON</span>
+        </div>
+        <button class="modal-close-btn" id="btnCloseAddModal" type="button" title="关闭窗口">✕</button>
+      </div>
+      <div class="modal-body">
+        <!-- AI 提示词复制卡片 -->
+        <div class="ai-prompt-card">
+          <div class="prompt-header">
+            <div class="prompt-header-left">
+              <span class="prompt-badge">AI Native</span>
+              <span class="prompt-tip">让大模型为您直接整理标准配置格式</span>
+            </div>
+            <button class="btn btn-sm btn-primary" id="btnCopyAiPrompt" type="button">
+              📋 一键复制提示词
+            </button>
+          </div>
+          <pre class="prompt-code-box" id="aiPromptCodeBox">请帮我把以下 AI 模型的官方价格整理为标准计费配置格式（只输出代码块）：
+
+```pricing
+name: 模型显示名称 (例如: Claude 3.5 Sonnet)
+currency: CNY 或 USD (默认 CNY)
+input: 输入未命中价格 (每 1M Tokens 价格，纯数字，如 3.0 或 0.5)
+cache: 缓存命中价格 (每 1M Tokens 价格，纯数字，如 0.1 或 0.05)
+output: 输出价格 (每 1M Tokens 价格，纯数字，如 9.0 或 15.0)
+note: 简要说明或适用场景 (可选)
+```
+
+需要整理的模型信息如下：
+[请在这里粘贴您的模型名称或官网价格介绍文本]</pre>
+        </div>
+
+        <!-- 粘贴配置输入框 -->
+        <div class="import-input-group">
+          <div class="import-input-label-row">
+            <label for="importConfigText">粘贴配置文本或大模型输出结果:</label>
+            <button class="btn-link-sm" id="btnLoadExample" type="button">填入示例数据</button>
+          </div>
+          <textarea id="importConfigText" class="form-control code-textarea" rows="6" placeholder="在此粘贴，如：
+name: Claude 3.5 Sonnet
+currency: USD
+input: 3.0
+cache: 0.3
+output: 15.0
+note: 官方标准计费 (输入 $3/M | 缓存 $0.3/M | 输出 $15/M)"></textarea>
+        </div>
+
+        <!-- 实时解析状态与预览区 -->
+        <div class="parse-preview-container" id="importPreviewContainer">
+          <div class="parse-status-bar" id="parseStatusBar">
+            <span class="status-indicator">⚪ 请输入或粘贴模型配置文本</span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="btnCancelAddModal" type="button">取消</button>
+        <button class="btn btn-primary" id="btnConfirmImportModel" type="button" disabled>确认导入并应用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 多端 Git 私有同步管理与设置弹窗 -->
+  <div class="modal-backdrop" id="syncModal" style="display: none;">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h3 class="modal-title">☁️ 多端 Git 私有同步</h3>
+          <span class="modal-subtitle">去中心化轻量账本同步 · 零云服务器 · 跨端无感融合</span>
+        </div>
+        <button class="modal-close-btn" id="btnCloseSyncModal" type="button" title="关闭窗口">✕</button>
+      </div>
+      <div class="modal-body">
+        <!-- 未配置状态界面 -->
+        <div id="syncSetupView" style="display: none;">
+          <div class="sync-intro-box">
+            <p class="sync-tip-text">
+              只需提供一个您的 <strong>GitHub 私有空仓库</strong>（例如 <code>git@github.com:user/myccusage-sync.git</code> 或 HTTPS 地址）。
+              系统将通过设备独立分片自动汇聚各机器的历史账本，<strong>绝不上传私有代码与原始对话日志</strong>。
+            </p>
+          </div>
+          <div class="form-group" style="margin-top: 14px;">
+            <label for="syncRepoUrl">私有 Git 仓库地址 (SSH 或 HTTPS):</label>
+            <input type="text" id="syncRepoUrl" class="form-control" placeholder="git@github.com:username/my-usage-sync.git" />
+          </div>
+          <div class="form-row" style="margin-top: 12px; display: flex; gap: 12px;">
+            <div class="form-group" style="flex: 1;">
+              <label for="syncDeviceName">当前设备显示名称:</label>
+              <input type="text" id="syncDeviceName" class="form-control" placeholder="MacBook Air" />
+            </div>
+            <div class="form-group" style="flex: 1;">
+              <label for="syncDeviceId">设备唯一标识码 (已自动生成):</label>
+              <input type="text" id="syncDeviceId" class="form-control" placeholder="自动生成 (如 macbook-air-mac)" />
+              <span class="form-hint" style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px; display: block;">已根据设备名与系统自动生成，无需重复输入；如需自定义可微调</span>
+            </div>
+          </div>
+          <div class="sync-action-bar" style="margin-top: 18px; display: flex; justify-content: flex-end; gap: 10px;">
+            <button class="btn btn-secondary" id="btnCancelSyncSetup" type="button">取消</button>
+            <button class="btn btn-primary" id="btnConfirmSyncSetup" type="button">
+              <span>🔗 连接并同步首次数据</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 已配置状态界面 -->
+        <div id="syncManageView" style="display: none;">
+          <div class="sync-status-card">
+            <div class="sync-status-row" style="display: flex; justify-content: space-between; align-items: center;">
+              <span class="sync-status-badge active" id="syncStatusBadge">🟢 已连接私有同步库</span>
+              <span class="sync-last-time" id="syncLastTime" style="font-size: 0.8rem; color: var(--text-muted);">上次同步: 刚刚</span>
+            </div>
+            <div class="sync-details-list" style="margin-top: 12px; font-size: 0.85rem; display: flex; flex-direction: column; gap: 6px;">
+              <div class="sync-detail-item" style="display: flex; justify-content: space-between;">
+                <span class="detail-label" style="color: var(--text-muted);">当前设备:</span>
+                <span class="detail-val" id="syncCurrentDeviceDisplay" style="font-weight: 500;">--</span>
+              </div>
+              <div class="sync-detail-item" style="display: flex; justify-content: space-between;">
+                <span class="detail-label" style="color: var(--text-muted);">绑定仓库:</span>
+                <span class="detail-val font-mono" id="syncRepoUrlDisplay" style="font-size: 0.8rem; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">--</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sync-section-title" style="margin-top: 18px; margin-bottom: 8px; font-size: 0.88rem; font-weight: 600; color: var(--text-secondary);">
+            🖥️ 已同步异机列表 (<span id="syncDeviceCount">0</span>)
+          </div>
+          <div class="sync-device-list" id="syncDeviceList" style="display: flex; flex-direction: column; gap: 8px; max-height: 180px; overflow-y: auto;">
+            <!-- 动态渲染设备卡片 -->
+          </div>
+
+          <div class="sync-action-bar" style="margin-top: 22px; display: flex; justify-content: space-between; align-items: center;">
+            <button class="btn btn-danger-outline btn-sm" id="btnUnbindSync" type="button">解除绑定</button>
+            <div style="display: flex; gap: 10px;">
+              <button class="btn btn-secondary" id="btnCloseSyncView" type="button">关闭</button>
+              <button class="btn btn-primary" id="btnTriggerModalSync" type="button">
+                <span>🔄 立即同步增量</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 豆包工作本地采集设置 -->
+  <div class="modal-backdrop" id="doubaoModal" style="display: none;">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h3 class="modal-title">📡 豆包工作本地采集</h3>
+          <span class="modal-subtitle">在本地存储清理前固化逐轮用量 · 纯本地只读 · 零新增进程</span>
+        </div>
+        <button class="modal-close-btn" id="btnCloseDoubaoModal" type="button" title="关闭窗口">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="sync-status-card">
+          <div class="sync-status-row" style="display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-weight: 600;">持续统计开关</span>
+            <label class="doubao-switch" title="开启后搭车程序坞轮询/网页心跳增量采集">
+              <input type="checkbox" id="doubaoEnabledToggle">
+              <span class="doubao-slider"></span>
+            </label>
+          </div>
+          <p class="sync-tip-text" style="margin-top: 10px;">
+            开启后，搭车程序坞 60s 轮询 / 网页心跳，增量抓取豆包逐轮上下文用量并固化到本地账本；
+            <strong>关闭即零额外性能开销</strong>。关闭期间产生的数据不采集、不可追回。
+            口径为上下文窗口占用（输入侧参考量），非真实账单。
+          </p>
+        </div>
+        <div class="sync-details-list" style="margin-top: 14px; font-size: 0.85rem; display: flex; flex-direction: column; gap: 6px;">
+          <div class="sync-detail-item" style="display: flex; justify-content: space-between;">
+            <span class="detail-label" style="color: var(--text-muted);">数据源</span>
+            <span class="detail-val" id="doubaoAvailable">--</span>
+          </div>
+          <div class="sync-detail-item" style="display: flex; justify-content: space-between;">
+            <span class="detail-label" style="color: var(--text-muted);">已固化轮次</span>
+            <span class="detail-val" id="doubaoRounds">0</span>
+          </div>
+          <div class="sync-detail-item" style="display: flex; justify-content: space-between;">
+            <span class="detail-label" style="color: var(--text-muted);">会话数</span>
+            <span class="detail-val" id="doubaoConvs">0</span>
+          </div>
+          <div class="sync-detail-item" style="display: flex; justify-content: space-between;">
+            <span class="detail-label" style="color: var(--text-muted);">账本体量</span>
+            <span class="detail-val" id="doubaoJournal">0 B</span>
+          </div>
+          <div class="sync-detail-item" style="display: flex; justify-content: space-between;">
+            <span class="detail-label" style="color: var(--text-muted);">最近采集</span>
+            <span class="detail-val" id="doubaoLastTick">从未</span>
+          </div>
+          <div class="sync-detail-item" style="display: flex; justify-content: space-between;">
+            <span class="detail-label" style="color: var(--text-muted);">覆盖起点</span>
+            <span class="detail-val" id="doubaoSince">--</span>
+          </div>
+        </div>
+        <div class="sync-action-bar" style="margin-top: 18px; display: flex; justify-content: flex-end;">
+          <button class="btn btn-secondary" id="btnCloseDoubaoView" type="button">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="agentTooltip" class="agent-tooltip" role="tooltip" hidden></div>
+
+  <!-- 浮动 Toast 提示 -->
+  <div id="toast" class="toast"></div>
+
+  <script src="model-colors.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
